@@ -29,6 +29,7 @@ The Pi is behind a home network, so it can't be reached directly. A VPS on the p
 
 - [x] Bought the VPS
 - [x] Locked down SSH on the VPS (key + password both required)
+- [x] Reached my laptop through the VPS with a reverse SSH tunnel (test run before the Pi)
 - [ ] Add the Pi's key to the VPS
 - [ ] Build the Rust remote-access software
 - [ ] SSH access through the relay
