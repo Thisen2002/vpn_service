@@ -46,7 +46,6 @@ Result:
 
 Notes:
 - Back up `~/.ssh/id_ed25519`. If it's lost, SSH access is lost, and the only way back in is InterServer's web console.
-- To add the Pi later, generate a key on it and append its public key to `~/.ssh/authorized_keys` on the VPS.
 - Still to do: change the default root password with `passwd`.
 
 ### Optional: swap
@@ -105,5 +104,85 @@ Security notes:
 
 Decision: no auto-start on boot for now. The tunnel is started by hand (step 6) only when needed, and closed with Ctrl+C.
 
+## 2026-12-18
+
+### Logging in to the VPS from the laptop
+- `ssh VPS_IP` failed with `Permission denied (publickey)`. Without a username, SSH uses the laptop's username, which doesn't exist on the VPS.
+- Fix: always give the user:
+  ```bash
+  ssh root@VPS_IP
+  ```
+
+### Adding more devices
+- Every device that logs in to the VPS as root needs its own key in `/root/.ssh/authorized_keys` (plus the root password).
+- A new device can't use `ssh-copy-id` itself (no key yet, so the VPS refuses it). Add its public key from a device that already has access.
+
+### Raspberry Pi through the VPS (reverse SSH tunnel, port 2223)
+Same method as the laptop, but the Pi gets its own port on the VPS: 2223 (laptop uses 2222).
+
+1. SSH server on the Pi:
+   ```bash
+   sudo systemctl enable --now ssh
+   ```
+2. Tunnel key on the Pi (no passphrase, so it can start at boot):
+   ```bash
+   ssh-keygen -t ed25519 -f ~/.ssh/vps_tunnel -N ""
+   cat ~/.ssh/vps_tunnel.pub
+   ```
+3. On the VPS, add the Pi's key as a new line in `/home/tunnel/.ssh/authorized_keys`, restricted to port 2223:
+   ```
+   restrict,port-forwarding,permitlisten="localhost:2223" ssh-ed25519 AAAA...pi key...
+   ```
+   Each device's key can only open its own port.
+4. Manual test from the Pi (confirm the VPS fingerprint with `yes` the first time):
+   ```bash
+   ssh -i ~/.ssh/vps_tunnel -N -R 2223:localhost:22 tunnel@VPS_IP
+   ```
+5. From the VPS:
+   ```bash
+   ssh -p 2223 PI_USER@localhost
+   ```
+   Worked.
+
+### Pi tunnel starts automatically on boot (autossh + systemd)
+The laptop's tunnel is started by hand, but the Pi isn't always physically reachable, so its tunnel starts at boot and reconnects if it drops.
+
+1. Install autossh on the Pi:
+   ```bash
+   sudo apt install autossh
+   ```
+2. Create `/etc/systemd/system/vps-tunnel.service`:
+   ```
+   [Unit]
+   Description=Reverse SSH tunnel to VPS
+   After=network-online.target
+   Wants=network-online.target
+
+   [Service]
+   User=PI_USER
+   Environment=AUTOSSH_GATETIME=0
+   ExecStart=/usr/bin/autossh -M 0 -N -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes -i /home/PI_USER/.ssh/vps_tunnel -R 2223:localhost:22 tunnel@VPS_IP
+   Restart=always
+   RestartSec=10
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+   What the options do:
+   - `-M 0`: no separate monitor port; rely on SSH keepalives instead.
+   - `ServerAliveInterval=30`, `ServerAliveCountMax=3`: detect a dead connection after about 90 seconds so autossh reconnects.
+   - `ExitOnForwardFailure=yes`: if port 2223 can't be opened on the VPS, exit and retry instead of sitting there doing nothing.
+   - `AUTOSSH_GATETIME=0`: keep retrying even if the very first connection at boot fails.
+3. Enable and start it:
+   ```bash
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now vps-tunnel
+   systemctl status vps-tunnel
+   ```
+4. Test: `sudo reboot` the Pi, wait a minute, then from the VPS run `ssh -p 2223 PI_USER@localhost`.
+
+Security note: the Pi's tunnel is always open, so the Pi's SSH should accept keys only (`PasswordAuthentication no` in the Pi's `/etc/ssh/sshd_config`).
+
 ## Next
-- (to be added)
+- Key-only SSH login on the Pi and the laptop
+- Build the Rust remote-access software
